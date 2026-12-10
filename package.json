@@ -1,0 +1,36 @@
+{
+  "name": "bp-monitor-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BP Monitor backend: AWS SAM serverless API, missed-check scheduler and FCM alerts",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check-params": "node scripts/check-params.mjs",
+    "setup-secrets": "node scripts/setup-secrets.mjs",
+    "write-api-url": "node scripts/write-api-url.mjs",
+    "smoke-test": "node scripts/smoke-test.mjs",
+    "today-status": "node scripts/today-status.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1181.0",
+    "@aws-sdk/client-ssm": "^3.1181.0",
+    "@aws-sdk/lib-dynamodb": "^3.1181.0",
+    "google-auth-library": "^11.3.4"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1181.0",
+    "@aws-sdk/credential-providers": "^3.1181.0",
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^22.0.0",
+    "aws-sdk-client-mock": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

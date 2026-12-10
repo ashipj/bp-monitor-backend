@@ -1,0 +1,23 @@
+{
+  "version": "2.0",
+  "routeKey": "GET /summary",
+  "rawPath": "/summary",
+  "rawQueryString": "",
+  "headers": { "content-type": "application/json" },
+  "queryStringParameters": null,
+  "body": null,
+  "isBase64Encoded": false,
+  "requestContext": {
+    "accountId": "000000000000",
+    "apiId": "abcdef1234",
+    "domainName": "abcdef1234.execute-api.ap-south-1.amazonaws.com",
+    "domainPrefix": "abcdef1234",
+    "http": { "method": "GET", "path": "/summary", "protocol": "HTTP/1.1", "sourceIp": "127.0.0.1", "userAgent": "sam-local" },
+    "requestId": "sam-local",
+    "routeKey": "GET /summary",
+    "stage": "$default",
+    "time": "30/Nov/2026:08:15:00 +0000",
+    "timeEpoch": 1795999500000,
+    "authorizer": { "lambda": { "role": "viewer" } }
+  }
+}

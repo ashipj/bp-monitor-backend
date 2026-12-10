@@ -1,0 +1,21 @@
+# SAM CLI configuration. No profile and no secrets here: pass --profile on the command line.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "bp-monitor"
+region = "ap-south-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+stack_name = "bp-monitor"
+region = "ap-south-1"
+capabilities = "CAPABILITY_IAM"
+resolve_s3 = true
+s3_prefix = "bp-monitor"
+fail_on_empty_changeset = false

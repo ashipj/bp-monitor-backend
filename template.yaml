@@ -1,0 +1,381 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  BP Monitor backend: HTTP API with a Lambda app-key authorizer, API and missed-check
+  Lambdas, DynamoDB, EventBridge Scheduler, SSM, alarms and a monthly budget.
+  Requires SSM parameters under /bp-monitor (see docs/DEPLOYMENT.md).
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 10
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref Table
+        SSM_PREFIX: /bp-monitor
+        NODE_OPTIONS: --enable-source-maps
+
+Resources:
+  # ---------------------------------------------------------------- API ----
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Auth:
+        DefaultAuthorizer: AppKeyAuthorizer
+        Authorizers:
+          AppKeyAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers:
+                - x-app-key
+              ReauthorizeEvery: 300
+
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2023
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/authorizer.ts
+    Properties:
+      CodeUri: ./
+      Handler: authorizer.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref AuthorizerLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bp-monitor/*
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2023
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/api.ts
+    Properties:
+      CodeUri: ./
+      Handler: api.handler
+      MemorySize: 256
+      Timeout: 10
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref ApiLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bp-monitor/*
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+      Events:
+        CreateReading: # R1
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /readings }
+        TodayReadings: # R2
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /readings/today }
+        DeleteReading: # R3
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: '/readings/{id}' }
+        MedicineTaken: # R4
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /medicine/taken }
+        GetPause: # R5
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /pause }
+        PutPause: # R6
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /pause }
+        DeletePause: # R7
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: /pause }
+        Summary: # R8
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /summary }
+        ReadingsRange: # R9
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /readings }
+        MedicineRange: # R10
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /medicine }
+        PutDevice: # R11
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: /device }
+        # $default route (no Path/Method): unknown routes reach the function, which
+        # returns ApiError NOT_FOUND (section 6.4). Still behind the authorizer.
+        CatchAll:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi }
+
+  MissedCheckFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Minify: true
+        Target: es2023
+        Sourcemap: true
+        EntryPoints:
+          - src/handlers/missed-check.ts
+    Properties:
+      CodeUri: ./
+      Handler: missed-check.handler
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref MissedCheckLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/bp-monitor/*
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+      Events:
+        MorningCheck:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 11 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+            Input: '{"check":"morning"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 2
+        NightCheck:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(30 21 * * ? *)
+            ScheduleExpressionTimezone: Asia/Kolkata
+            Input: '{"check":"night"}'
+            RetryPolicy:
+              MaximumRetryAttempts: 2
+
+  # ------------------------------------------------------------- Storage ----
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ---------------------------------------------------------------- Logs ----
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
+      RetentionInDays: 30
+
+  AuthorizerLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-authorizer
+      RetentionInDays: 30
+
+  MissedCheckLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-missed-check
+      RetentionInDays: 30
+
+  # ERROR-level log lines (for example a failed FCM push, which still returns 201)
+  # are counted here so the owner is emailed even when the invocation succeeds.
+  ApiErrorLogFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '{ $.level = "ERROR" }'
+      MetricTransformations:
+        - MetricNamespace: bp-monitor
+          MetricName: ErrorLogLines
+          MetricValue: '1'
+
+  AuthorizerErrorLogFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AuthorizerLogGroup
+      FilterPattern: '{ $.level = "ERROR" }'
+      MetricTransformations:
+        - MetricNamespace: bp-monitor
+          MetricName: ErrorLogLines
+          MetricValue: '1'
+
+  MissedCheckErrorLogFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref MissedCheckLogGroup
+      FilterPattern: '{ $.level = "ERROR" }'
+      MetricTransformations:
+        - MetricNamespace: bp-monitor
+          MetricName: ErrorLogLines
+          MetricValue: '1'
+
+  # -------------------------------------------------------------- Alerts ----
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: bp-monitor-alerts
+      Subscription:
+        - Protocol: email
+          Endpoint: '{{resolve:ssm:/bp-monitor/alert-email}}'
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bp-monitor-api-errors
+      AlarmDescription: The BP Monitor API function failed at least once in 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  AuthorizerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bp-monitor-authorizer-errors
+      AlarmDescription: The BP Monitor authorizer function failed at least once in 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AuthorizerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  MissedCheckErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bp-monitor-missed-check-errors
+      AlarmDescription: The BP Monitor missed-check function failed at least once in 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref MissedCheckFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  ErrorLogsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: bp-monitor-error-logs
+      AlarmDescription: A BP Monitor function logged an error (for example a push notification failed).
+      Namespace: bp-monitor
+      MetricName: ErrorLogLines
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: bp-monitor-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: 2
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: '{{resolve:ssm:/bp-monitor/alert-email}}'
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the HTTP API (no trailing slash)
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  TableName:
+    Description: DynamoDB table name
+    Value: !Ref Table

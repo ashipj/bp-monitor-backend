@@ -1,0 +1,13 @@
+{
+  "version": "2.0",
+  "type": "REQUEST",
+  "routeArn": "arn:aws:execute-api:ap-south-1:000000000000:abcdef1234/$default/GET/summary",
+  "identitySource": ["PLACEHOLDER-NOT-A-REAL-KEY"],
+  "routeKey": "GET /summary",
+  "rawPath": "/summary",
+  "rawQueryString": "",
+  "headers": { "x-app-key": "PLACEHOLDER-NOT-A-REAL-KEY" },
+  "requestContext": {
+    "http": { "method": "GET", "path": "/summary", "protocol": "HTTP/1.1", "sourceIp": "127.0.0.1", "userAgent": "sam-local" }
+  }
+}

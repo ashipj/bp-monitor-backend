@@ -1,0 +1,129 @@
+openapi: 3.1.0
+info: { title: BP Monitor API, version: 1.0.0 }
+components:
+  securitySchemes:
+    appKey: { type: apiKey, in: header, name: x-app-key }
+  schemas:
+    Slot: { type: string, enum: [morning, noon, night] }
+    MedicineStatus: { type: string, enum: [taken, missed, pending] }
+    Date: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+    DateTime: { type: string, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+05:30$' }
+    Reading:
+      type: object
+      required: [id, systolic, diastolic, pulse, takenAt, slot, date, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        systolic: { type: integer, minimum: 90, maximum: 250 }
+        diastolic: { type: integer, minimum: 40, maximum: 110 }
+        pulse: { type: [integer, 'null'], minimum: 20, maximum: 200 }
+        takenAt: { $ref: '#/components/schemas/DateTime' }
+        slot: { $ref: '#/components/schemas/Slot' }
+        date: { $ref: '#/components/schemas/Date' }
+        createdAt: { $ref: '#/components/schemas/DateTime' }
+    NewReadingRequest:
+      type: object
+      required: [systolic, diastolic, takenAt]
+      properties:
+        systolic: { type: integer }
+        diastolic: { type: integer }
+        pulse: { type: [integer, 'null'] }
+        takenAt: { type: string }
+    Pause:
+      type: object
+      required: [startDate, endDate]
+      properties:
+        startDate: { $ref: '#/components/schemas/Date' }
+        endDate: { $ref: '#/components/schemas/Date' }
+    DaySummary:
+      type: object
+      required: [date, morning, night, medicine]
+      properties:
+        date: { $ref: '#/components/schemas/Date' }
+        morning: { type: array, items: { $ref: '#/components/schemas/Reading' } }
+        night: { type: array, items: { $ref: '#/components/schemas/Reading' } }
+        medicine: { $ref: '#/components/schemas/MedicineStatus' }
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+    ApiError:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, enum: [VALIDATION_FAILED, BAD_REQUEST, FORBIDDEN_ROLE, NOT_FOUND, INTERNAL] }
+        message: { type: string }
+        details: { type: array, items: { $ref: '#/components/schemas/FieldError' } }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+security: [ { appKey: [] } ]
+paths:
+  /readings:
+    post:
+      summary: R1 Save a reading (entry)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/NewReadingRequest' } } } }
+      responses:
+        '201': { description: Saved, content: { application/json: { schema: { type: object, required: [reading], properties: { reading: { $ref: '#/components/schemas/Reading' } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+    get:
+      summary: R9 Readings in a date range (viewer)
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [from, to, readings], properties: { from: { $ref: '#/components/schemas/Date' }, to: { $ref: '#/components/schemas/Date' }, readings: { type: array, items: { $ref: '#/components/schemas/Reading' } } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /readings/today:
+    get:
+      summary: R2 Today's readings (entry)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [date, readings], properties: { date: { $ref: '#/components/schemas/Date' }, readings: { type: array, items: { $ref: '#/components/schemas/Reading' } } } } } } }
+  /readings/{id}:
+    delete:
+      summary: R3 Delete one of today's readings (entry)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /medicine/taken:
+    post:
+      summary: R4 Confirm tonight's medicine (entry, idempotent)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [date, confirmedAt, alreadyConfirmed], properties: { date: { $ref: '#/components/schemas/Date' }, confirmedAt: { $ref: '#/components/schemas/DateTime' }, alreadyConfirmed: { type: boolean } } } } } }
+  /pause:
+    get:
+      summary: R5 Current pause (entry)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [pause], properties: { pause: { oneOf: [ { $ref: '#/components/schemas/Pause' }, { type: 'null' } ] } } } } } }
+    put:
+      summary: R6 Start or replace pause (entry)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [endDate], properties: { endDate: { $ref: '#/components/schemas/Date' } } } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [pause], properties: { pause: { $ref: '#/components/schemas/Pause' } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: R7 End pause (entry)
+      responses: { '204': { description: Ended } }
+  /summary:
+    get:
+      summary: R8 Today and yesterday (viewer)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [today, yesterday], properties: { today: { $ref: '#/components/schemas/DaySummary' }, yesterday: { $ref: '#/components/schemas/DaySummary' } } } } } }
+  /medicine:
+    get:
+      summary: R10 Medicine status per date (viewer)
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [from, to, days], properties: { from: { $ref: '#/components/schemas/Date' }, to: { $ref: '#/components/schemas/Date' }, days: { type: array, items: { type: object, required: [date, status], properties: { date: { $ref: '#/components/schemas/Date' }, status: { $ref: '#/components/schemas/MedicineStatus' } } } } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /device:
+    put:
+      summary: R11 Register viewer FCM token (viewer)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [fcmToken], properties: { fcmToken: { type: string, minLength: 1 } } } } } }
+      responses:
+        '204': { description: Stored }
+        '400': { $ref: '#/components/responses/Error' }

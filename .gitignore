@@ -1,0 +1,28 @@
+# Dependencies and build output
+node_modules/
+.aws-sam/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Secrets: never commit these
+.env
+.env.*
+*.pem
+*.key
+google-services.json
+*service-account*.json
+*firebase-adminsdk*.json
+*.keystore
+*.jks
+samconfig.local.toml
+env.local.json
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
